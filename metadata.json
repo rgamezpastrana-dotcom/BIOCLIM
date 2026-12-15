@@ -1,0 +1,8 @@
+{
+  "name": "BIOCLIMA – Explorador de Variables Bioclimáticas",
+  "description": "Aplicación web científica orientada a estudios de biología, ecología, biogeografía, ciencias ambientales y modelación de nicho ecológico. Módulo cartográfico interactivo basado en Leaflet.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
