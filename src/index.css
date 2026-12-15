@@ -47,6 +47,11 @@
   cursor: grabbing;
 }
 
+.bioclima-raster-overlay {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
 .leaflet-control-scale-line {
   background: rgba(255, 255, 255, 0.92);
   border: 1.5px solid #0f172a;

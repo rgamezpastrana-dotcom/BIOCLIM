@@ -38,7 +38,12 @@ export interface BasemapConfig {
   subdomains?: string | string[];
 }
 
-export type MapToolMode = 'select' | 'measure-distance' | 'measure-area';
+export type MapToolMode =
+  | 'select'
+  | 'add-locality'
+  | 'identify'
+  | 'measure-distance'
+  | 'measure-area';
 
 export type SelectionSource = 'map-click' | 'manual-input' | 'locality-search' | 'marker-drag';
 
@@ -92,6 +97,7 @@ export interface LayerVisibilityState {
   measurementOverlay: boolean;
   bioclimPixelExtent: boolean;
   bioclimRasterCoverage: boolean;
+  comparisonLocalities: boolean;
 }
 
 export type ThemeMode = 'light' | 'dark';

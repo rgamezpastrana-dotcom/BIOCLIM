@@ -590,6 +590,10 @@ export class WorldClimRasterSession {
     };
   }
 
+  public getImage(): GeoTIFFImage {
+    return this.image;
+  }
+
   public close(): void {
     // Liberar referencia interna al objeto GeoTIFF
     void this.tiff;

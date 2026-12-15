@@ -38,6 +38,7 @@ export function useCartographyState() {
     measurementOverlay: true,
     bioclimPixelExtent: true,
     bioclimRasterCoverage: false,
+    comparisonLocalities: true,
   });
   const [navigationCommand, setNavigationCommand] = useState<MapNavigationCommand | null>(null);
 

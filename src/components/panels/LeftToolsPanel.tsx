@@ -6,6 +6,7 @@ import {
   MapPin,
   PanelLeftClose,
   Pentagon,
+  Pipette,
   RotateCcw,
   Ruler,
   Search,
@@ -18,10 +19,12 @@ import type { BioclimSourceMode } from '../../hooks/useBioclimaticCharacterizati
 import { searchLocalities } from '../../services/geocodingService';
 import type {
   BioclimErrorCategory,
+  BioclimPointResult,
   PixelGeometry,
   RasterSourceDiagnostics,
   RemoteProbeDiagnostics,
 } from '../../types/bioclima';
+import type { BioclimLocalityRecord, LocalityCollection } from '../../types/comparison';
 import type {
   BasemapId,
   Coordinates,
@@ -31,8 +34,16 @@ import type {
   MeasurementState,
   SelectedLocation,
 } from '../../types/geo';
+import type {
+  ClassificationMode,
+  ColorRampId,
+  RasterLayerStyle,
+  RenderedRasterOverlay,
+} from '../../types/visualization';
 import { formatDecimalCoord, validateManualCoordinates } from '../../utils/geodesy';
+import { BioclimLayerSelectorPanel } from '../bioclima/BioclimLayerSelectorPanel';
 import { BioclimSourceControl } from '../bioclima/BioclimSourceControl';
+import { LocalityCollectionPanel } from '../comparison/LocalityCollectionPanel';
 
 interface LeftToolsPanelProps {
   isOpen: boolean;
@@ -65,6 +76,45 @@ interface LeftToolsPanelProps {
   onConnectRemoteGeoTiff: (url: string) => void;
   onUnloadGeoTiff: () => void;
   onFocusRasterCoverage: () => void;
+  // Módulo de visualización cartográfica BIO1–BIO19
+  primaryRasterStyle: RasterLayerStyle;
+  primaryRasterOverlay: RenderedRasterOverlay | null;
+  compareEnabled: boolean;
+  compareRasterStyle: RasterLayerStyle;
+  compareRasterOverlay: RenderedRasterOverlay | null;
+  rasterRendering: boolean;
+  rasterRenderError: string | null;
+  onSelectPrimaryBand: (bandIndex: number) => void;
+  onTogglePrimaryVisibility: () => void;
+  onSetPrimaryOpacity: (opacity: number) => void;
+  onSetPrimaryRamp: (rampId: ColorRampId) => void;
+  onSetPrimaryClassification: (mode: ClassificationMode) => void;
+  onSetPrimaryClassCount: (count: number) => void;
+  onSetPrimaryManualRange: (min: number | null, max: number | null) => void;
+  onToggleCompareEnabled: () => void;
+  onSelectCompareBand: (bandIndex: number) => void;
+  onSetCompareOpacity: (opacity: number) => void;
+  onSetCompareRamp: (rampId: ColorRampId) => void;
+  onSetCompareClassification: (mode: ClassificationMode) => void;
+  onSetCompareClassCount: (count: number) => void;
+  onSetCompareManualRange: (min: number | null, max: number | null) => void;
+  // Módulo de comparación bioclimática de localidades
+  bioclimPointResult: BioclimPointResult;
+  comparisonLocalities: BioclimLocalityRecord[];
+  savedCollections: LocalityCollection[];
+  activeCollectionId: string | null;
+  addingLocalityByClick: boolean;
+  comparisonStatusMessage: { type: 'info' | 'error'; text: string } | null;
+  onAddCurrentPointToComparison: () => void;
+  onUpdateLocalityName: (id: string, name: string) => void;
+  onUpdateLocalityColor: (id: string, color: string) => void;
+  onRemoveLocality: (id: string) => void;
+  onClearWorkingLocalities: () => void;
+  onFocusLocality: (coords: Coordinates) => void;
+  onSaveCollection: (name: string) => void;
+  onLoadCollection: (id: string) => void;
+  onDeleteCollection: (id: string) => void;
+  onOpenComparisonWorkspace: () => void;
 }
 
 export function LeftToolsPanel({
@@ -97,6 +147,43 @@ export function LeftToolsPanel({
   onConnectRemoteGeoTiff,
   onUnloadGeoTiff,
   onFocusRasterCoverage,
+  primaryRasterStyle,
+  primaryRasterOverlay,
+  compareEnabled,
+  compareRasterStyle,
+  compareRasterOverlay,
+  rasterRendering,
+  rasterRenderError,
+  onSelectPrimaryBand,
+  onTogglePrimaryVisibility,
+  onSetPrimaryOpacity,
+  onSetPrimaryRamp,
+  onSetPrimaryClassification,
+  onSetPrimaryClassCount,
+  onSetPrimaryManualRange,
+  onToggleCompareEnabled,
+  onSelectCompareBand,
+  onSetCompareOpacity,
+  onSetCompareRamp,
+  onSetCompareClassification,
+  onSetCompareClassCount,
+  onSetCompareManualRange,
+  bioclimPointResult,
+  comparisonLocalities,
+  savedCollections,
+  activeCollectionId,
+  addingLocalityByClick,
+  comparisonStatusMessage,
+  onAddCurrentPointToComparison,
+  onUpdateLocalityName,
+  onUpdateLocalityColor,
+  onRemoveLocality,
+  onClearWorkingLocalities,
+  onFocusLocality,
+  onSaveCollection,
+  onLoadCollection,
+  onDeleteCollection,
+  onOpenComparisonWorkspace,
 }: LeftToolsPanelProps) {
   // Estado de búsqueda de localidades
   const [searchQuery, setSearchQuery] = useState('');
@@ -223,6 +310,58 @@ export function LeftToolsPanel({
           onConnectRemoteUrl={onConnectRemoteGeoTiff}
           onUnloadSource={onUnloadGeoTiff}
           onFocusRasterCoverage={onFocusRasterCoverage}
+        />
+
+        {/* 0b. Visualización cartográfica de las 19 variables bioclimáticas */}
+        <BioclimLayerSelectorPanel
+          diagnostics={bioclimDiagnostics}
+          primaryStyle={primaryRasterStyle}
+          primaryOverlay={primaryRasterOverlay}
+          compareEnabled={compareEnabled}
+          compareStyle={compareRasterStyle}
+          compareOverlay={compareRasterOverlay}
+          isRendering={rasterRendering}
+          renderError={rasterRenderError}
+          onSelectPrimaryBand={onSelectPrimaryBand}
+          onTogglePrimaryVisibility={onTogglePrimaryVisibility}
+          onSetPrimaryOpacity={onSetPrimaryOpacity}
+          onSetPrimaryRamp={onSetPrimaryRamp}
+          onSetPrimaryClassification={onSetPrimaryClassification}
+          onSetPrimaryClassCount={onSetPrimaryClassCount}
+          onSetPrimaryManualRange={onSetPrimaryManualRange}
+          onToggleCompareEnabled={onToggleCompareEnabled}
+          onSelectCompareBand={onSelectCompareBand}
+          onSetCompareOpacity={onSetCompareOpacity}
+          onSetCompareRamp={onSetCompareRamp}
+          onSetCompareClassification={onSetCompareClassification}
+          onSetCompareClassCount={onSetCompareClassCount}
+          onSetCompareManualRange={onSetCompareManualRange}
+        />
+
+        {/* 0c. Módulo de comparación bioclimática de localidades */}
+        <LocalityCollectionPanel
+          localities={comparisonLocalities}
+          savedCollections={savedCollections}
+          activeCollectionId={activeCollectionId}
+          addingByClick={addingLocalityByClick}
+          statusMessage={comparisonStatusMessage}
+          diagnostics={bioclimDiagnostics}
+          selectedLocation={selectedLocation}
+          pointResult={bioclimPointResult}
+          toolMode={toolMode}
+          onActivateMultiClickMode={() =>
+            onToolModeChange(toolMode === 'add-locality' ? 'select' : 'add-locality')
+          }
+          onAddCurrentPoint={onAddCurrentPointToComparison}
+          onUpdateName={onUpdateLocalityName}
+          onUpdateColor={onUpdateLocalityColor}
+          onRemoveLocality={onRemoveLocality}
+          onClearWorking={onClearWorkingLocalities}
+          onFocusLocality={onFocusLocality}
+          onSaveCollection={onSaveCollection}
+          onLoadCollection={onLoadCollection}
+          onDeleteCollection={onDeleteCollection}
+          onOpenComparisonWorkspace={onOpenComparisonWorkspace}
         />
 
         {/* 1. Búsqueda de localidades */}
@@ -427,8 +566,14 @@ export function LeftToolsPanel({
               {
                 id: 'select' as const,
                 label: 'Selección de punto',
-                description: 'Haga clic en el mapa para ubicar y consultar coordenadas.',
+                description: 'Haga clic en el mapa para ubicar y consultar coordenadas y BIO1–BIO19.',
                 icon: Crosshair,
+              },
+              {
+                id: 'identify' as const,
+                label: 'Identificar valor ráster',
+                description: 'Inspeccione sobre el mapa el valor original del píxel de la capa activa.',
+                icon: Pipette,
               },
               {
                 id: 'measure-distance' as const,
@@ -636,6 +781,23 @@ export function LeftToolsPanel({
             </span>
             <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
               {bioclimDiagnostics ? 'Activa' : '—'}
+            </span>
+          </label>
+
+          <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
+            <span className="flex items-center gap-2.5 min-w-0">
+              <input
+                type="checkbox"
+                checked={layers.comparisonLocalities}
+                onChange={() => onToggleLayer('comparisonLocalities')}
+                className="w-4 h-4 accent-teal-700 dark:accent-teal-500 rounded cursor-pointer"
+              />
+              <span className="text-xs text-slate-700 dark:text-slate-300 truncate">
+                Localidades en comparación
+              </span>
+            </span>
+            <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+              {comparisonLocalities.length}
             </span>
           </label>
         </section>

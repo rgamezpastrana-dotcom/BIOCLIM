@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { type KeyboardEvent, type PointerEvent, useCallback, useEffect, useRef } from 'react';
 import L from 'leaflet';
 import {
   Compass,
+  GripVertical,
   Minus,
   PanelLeftOpen,
   PanelRightOpen,
@@ -9,7 +10,9 @@ import {
 } from 'lucide-react';
 import { BASEMAP_CONFIGS, MEXICO_INITIAL_VIEWPORT } from '../../config/basemaps';
 import type { MapNavigationCommand } from '../../hooks/useCartographyState';
-import type { PixelGeometry } from '../../types/bioclima';
+import type { MapGeographicBounds } from '../../hooks/useRasterVisualization';
+import type { PixelGeometry, RasterSourceDiagnostics } from '../../types/bioclima';
+import type { BioclimLocalityRecord } from '../../types/comparison';
 import type {
   BasemapId,
   Coordinates,
@@ -19,6 +22,11 @@ import type {
   MeasurementState,
   SelectedLocation,
 } from '../../types/geo';
+import type {
+  RasterIdentifyResult,
+  RasterLayerStyle,
+  RenderedRasterOverlay,
+} from '../../types/visualization';
 import {
   computePolygonMetrics,
   computePolylineMetrics,
@@ -27,6 +35,8 @@ import {
   formatDistance,
   normalizeCoordinates,
 } from '../../utils/geodesy';
+import { DynamicRasterLegend } from './DynamicRasterLegend';
+import { MapIdentifyPopover } from './MapIdentifyPopover';
 
 interface MapViewportProps {
   basemap: BasemapId;
@@ -36,6 +46,16 @@ interface MapViewportProps {
   layers: LayerVisibilityState;
   bioclimPixel: PixelGeometry | null;
   rasterBbox: [number, number, number, number] | null;
+  bioclimDiagnostics: RasterSourceDiagnostics | null;
+  primaryRasterStyle: RasterLayerStyle;
+  primaryRasterOverlay: RenderedRasterOverlay | null;
+  compareEnabled: boolean;
+  compareRasterStyle: RasterLayerStyle;
+  compareRasterOverlay: RenderedRasterOverlay | null;
+  swipePercent: number;
+  identifyLoading: boolean;
+  identifyResult: RasterIdentifyResult | null;
+  comparisonLocalities: BioclimLocalityRecord[];
   cursorCoords: Coordinates | null;
   viewport: MapViewportState;
   navigationCommand: MapNavigationCommand | null;
@@ -44,12 +64,17 @@ interface MapViewportProps {
   onToggleLeftPanel: () => void;
   onToggleRightPanel: () => void;
   onViewportChange: (viewport: MapViewportState) => void;
+  onBoundsChange: (bounds: MapGeographicBounds) => void;
   onCursorMove: (coords: Coordinates | null) => void;
   onMapSelectPoint: (coords: Coordinates) => void;
+  onAddLocalityClick: (coords: Coordinates) => void;
+  onIdentifyPoint: (coords: Coordinates) => void;
+  onClearIdentify: () => void;
   onMarkerDragEnd: (coords: Coordinates) => void;
   onAddMeasurementVertex: (coords: Coordinates) => void;
   onFinishMeasurement: () => void;
   onResetMexico: () => void;
+  onSwipePercentChange: (percent: number) => void;
 }
 
 function createSelectedMarkerIcon(): L.DivIcon {
@@ -72,6 +97,20 @@ function createSelectedMarkerIcon(): L.DivIcon {
   });
 }
 
+function createLocalityPinIcon(code: string, color: string): L.DivIcon {
+  const safeCode = code.replace(/[<>&"']/g, '');
+  return L.divIcon({
+    className: 'bioclima-locality-pin',
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+    html: `
+      <div style="width:28px;height:28px;border-radius:9999px;background:${color};border:2px solid #FFFFFF;box-shadow:0 2px 6px rgba(15,23,42,0.45);display:flex;align-items:center;justify-content:center;color:#FFFFFF;font-family:'IBM Plex Mono',monospace;font-size:10px;font-weight:700;letter-spacing:-0.02em;">
+        ${safeCode}
+      </div>
+    `,
+  });
+}
+
 export function MapViewport({
   basemap,
   toolMode,
@@ -80,6 +119,16 @@ export function MapViewport({
   layers,
   bioclimPixel,
   rasterBbox,
+  bioclimDiagnostics,
+  primaryRasterStyle,
+  primaryRasterOverlay,
+  compareEnabled,
+  compareRasterStyle,
+  compareRasterOverlay,
+  swipePercent,
+  identifyLoading,
+  identifyResult,
+  comparisonLocalities,
   cursorCoords,
   viewport,
   navigationCommand,
@@ -88,29 +137,54 @@ export function MapViewport({
   onToggleLeftPanel,
   onToggleRightPanel,
   onViewportChange,
+  onBoundsChange,
   onCursorMove,
   onMapSelectPoint,
+  onAddLocalityClick,
+  onIdentifyPoint,
+  onClearIdentify,
   onMarkerDragEnd,
   onAddMeasurementVertex,
   onFinishMeasurement,
   onResetMexico,
+  onSwipePercentChange,
 }: MapViewportProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const primaryOverlayRef = useRef<L.ImageOverlay | null>(null);
+  const compareOverlayRef = useRef<L.ImageOverlay | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
   const measurementLayerRef = useRef<L.LayerGroup | null>(null);
   const previewLayerRef = useRef<L.LayerGroup | null>(null);
   const pixelExtentLayerRef = useRef<L.LayerGroup | null>(null);
   const rasterCoverageLayerRef = useRef<L.LayerGroup | null>(null);
+  const identifyPixelLayerRef = useRef<L.LayerGroup | null>(null);
+  const localitiesLayerRef = useRef<L.LayerGroup | null>(null);
+
+  const isDraggingSwipeRef = useRef(false);
+  const swipePercentRef = useRef(swipePercent);
+  const compareActiveRef = useRef(false);
+
+  const isComparisonVisible = Boolean(
+    compareEnabled &&
+      primaryRasterStyle.visible &&
+      primaryRasterOverlay &&
+      compareRasterOverlay,
+  );
+  swipePercentRef.current = swipePercent;
+  compareActiveRef.current = isComparisonVisible;
 
   // Referencias estables para los listeners de Leaflet
   const toolModeRef = useRef(toolMode);
   const measurementRef = useRef(measurement);
   const callbacksRef = useRef({
     onViewportChange,
+    onBoundsChange,
     onCursorMove,
     onMapSelectPoint,
+    onAddLocalityClick,
+    onIdentifyPoint,
     onMarkerDragEnd,
     onAddMeasurementVertex,
     onFinishMeasurement,
@@ -120,12 +194,50 @@ export function MapViewport({
   measurementRef.current = measurement;
   callbacksRef.current = {
     onViewportChange,
+    onBoundsChange,
     onCursorMove,
     onMapSelectPoint,
+    onAddLocalityClick,
+    onIdentifyPoint,
     onMarkerDragEnd,
     onAddMeasurementVertex,
     onFinishMeasurement,
   };
+
+  // Sincronización exacta del recorte visual para el deslizador de comparación
+  const applySwipeClip = useCallback(() => {
+    const container = containerRef.current;
+    const primaryEl = primaryOverlayRef.current?.getElement();
+    const compareEl = compareOverlayRef.current?.getElement();
+
+    if (!container || !compareActiveRef.current) {
+      if (primaryEl) primaryEl.style.clipPath = '';
+      if (compareEl) compareEl.style.clipPath = '';
+      return;
+    }
+
+    const containerRect = container.getBoundingClientRect();
+    const splitScreenX = containerRect.left + (swipePercentRef.current / 100) * containerRect.width;
+
+    if (primaryEl) {
+      const rect = primaryEl.getBoundingClientRect();
+      if (rect.width > 0) {
+        const rightInset = Math.max(0, Math.min(rect.width, rect.right - splitScreenX));
+        primaryEl.style.clipPath = `inset(0px ${rightInset.toFixed(1)}px 0px 0px)`;
+      }
+    }
+
+    if (compareEl) {
+      const rect = compareEl.getBoundingClientRect();
+      if (rect.width > 0) {
+        const leftInset = Math.max(0, Math.min(rect.width, splitScreenX - rect.left));
+        compareEl.style.clipPath = `inset(0px 0px 0px ${leftInset.toFixed(1)}px)`;
+      }
+    }
+  }, []);
+
+  const applySwipeClipRef = useRef(applySwipeClip);
+  applySwipeClipRef.current = applySwipeClip;
 
   // Inicialización del mapa Leaflet
   useEffect(() => {
@@ -142,6 +254,15 @@ export function MapViewport({
       worldCopyJump: true,
     });
 
+    // Paneles personalizados para capas ráster bioclimáticas (encima de mapa base, debajo de vectores)
+    const primaryPane = map.createPane('bioclimaRasterPrimaryPane');
+    primaryPane.style.zIndex = '350';
+    primaryPane.style.pointerEvents = 'none';
+
+    const comparePane = map.createPane('bioclimaRasterComparePane');
+    comparePane.style.zIndex = '351';
+    comparePane.style.pointerEvents = 'none';
+
     map.attributionControl.setPrefix(
       '<a href="https://leafletjs.com" target="_blank" rel="noopener noreferrer">Leaflet</a>',
     );
@@ -157,15 +278,34 @@ export function MapViewport({
 
     rasterCoverageLayerRef.current = L.layerGroup().addTo(map);
     pixelExtentLayerRef.current = L.layerGroup().addTo(map);
+    identifyPixelLayerRef.current = L.layerGroup().addTo(map);
     measurementLayerRef.current = L.layerGroup().addTo(map);
     previewLayerRef.current = L.layerGroup().addTo(map);
+    localitiesLayerRef.current = L.layerGroup().addTo(map);
 
-    const handleMoveEnd = () => {
+    const emitViewportAndBounds = () => {
       const center = map.getCenter();
       callbacksRef.current.onViewportChange({
         center: normalizeCoordinates({ lat: center.lat, lng: center.lng }),
         zoom: map.getZoom(),
       });
+
+      const b = map.getBounds();
+      callbacksRef.current.onBoundsChange({
+        south: b.getSouth(),
+        west: b.getWest(),
+        north: b.getNorth(),
+        east: b.getEast(),
+      });
+    };
+
+    const handleMove = () => {
+      applySwipeClipRef.current();
+    };
+
+    const handleMoveEnd = () => {
+      emitViewportAndBounds();
+      applySwipeClipRef.current();
     };
 
     const handleMouseMove = (event: L.LeafletMouseEvent) => {
@@ -222,6 +362,10 @@ export function MapViewport({
 
       if (currentMode === 'select') {
         callbacksRef.current.onMapSelectPoint(coords);
+      } else if (currentMode === 'add-locality') {
+        callbacksRef.current.onAddLocalityClick(coords);
+      } else if (currentMode === 'identify') {
+        callbacksRef.current.onIdentifyPoint(coords);
       } else if (currentMode === 'measure-distance' || currentMode === 'measure-area') {
         callbacksRef.current.onAddMeasurementVertex(coords);
       }
@@ -235,6 +379,8 @@ export function MapViewport({
       }
     };
 
+    map.on('move', handleMove);
+    map.on('zoom', handleMove);
     map.on('moveend', handleMoveEnd);
     map.on('zoomend', handleMoveEnd);
     map.on('mousemove', handleMouseMove);
@@ -244,13 +390,19 @@ export function MapViewport({
 
     mapRef.current = map;
 
+    // Reportar límites iniciales tras el primer layout
+    emitViewportAndBounds();
+
     const resizeObserver = new ResizeObserver(() => {
       map.invalidateSize({ animate: false });
+      applySwipeClipRef.current();
     });
     resizeObserver.observe(el);
 
     return () => {
       resizeObserver.disconnect();
+      map.off('move', handleMove);
+      map.off('zoom', handleMove);
       map.off('moveend', handleMoveEnd);
       map.off('zoomend', handleMoveEnd);
       map.off('mousemove', handleMouseMove);
@@ -260,11 +412,15 @@ export function MapViewport({
       map.remove();
       mapRef.current = null;
       tileLayerRef.current = null;
+      primaryOverlayRef.current = null;
+      compareOverlayRef.current = null;
       markerRef.current = null;
       measurementLayerRef.current = null;
       previewLayerRef.current = null;
       pixelExtentLayerRef.current = null;
       rasterCoverageLayerRef.current = null;
+      identifyPixelLayerRef.current = null;
+      localitiesLayerRef.current = null;
     };
   }, []);
 
@@ -288,6 +444,74 @@ export function MapViewport({
     nextLayer.bringToBack();
     tileLayerRef.current = nextLayer;
   }, [basemap]);
+
+  // Renderización de la capa bioclimática principal (ventana geográfica)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (!primaryRasterStyle.visible || !primaryRasterOverlay) {
+      if (primaryOverlayRef.current) {
+        map.removeLayer(primaryOverlayRef.current);
+        primaryOverlayRef.current = null;
+      }
+      return;
+    }
+
+    if (primaryOverlayRef.current) {
+      primaryOverlayRef.current.setUrl(primaryRasterOverlay.dataUrl);
+      primaryOverlayRef.current.setBounds(L.latLngBounds(primaryRasterOverlay.bounds));
+      primaryOverlayRef.current.setOpacity(primaryRasterStyle.opacity);
+    } else {
+      const overlay = L.imageOverlay(primaryRasterOverlay.dataUrl, primaryRasterOverlay.bounds, {
+        opacity: primaryRasterStyle.opacity,
+        interactive: false,
+        pane: 'bioclimaRasterPrimaryPane',
+        className: 'bioclima-raster-overlay',
+      });
+      overlay.addTo(map);
+      primaryOverlayRef.current = overlay;
+    }
+
+    applySwipeClip();
+  }, [primaryRasterOverlay, primaryRasterStyle.visible, primaryRasterStyle.opacity, applySwipeClip]);
+
+  // Renderización de la capa de comparación derecha
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (!isComparisonVisible || !compareRasterOverlay) {
+      if (compareOverlayRef.current) {
+        map.removeLayer(compareOverlayRef.current);
+        compareOverlayRef.current = null;
+      }
+      applySwipeClip();
+      return;
+    }
+
+    if (compareOverlayRef.current) {
+      compareOverlayRef.current.setUrl(compareRasterOverlay.dataUrl);
+      compareOverlayRef.current.setBounds(L.latLngBounds(compareRasterOverlay.bounds));
+      compareOverlayRef.current.setOpacity(compareRasterStyle.opacity);
+    } else {
+      const overlay = L.imageOverlay(compareRasterOverlay.dataUrl, compareRasterOverlay.bounds, {
+        opacity: compareRasterStyle.opacity,
+        interactive: false,
+        pane: 'bioclimaRasterComparePane',
+        className: 'bioclima-raster-overlay',
+      });
+      overlay.addTo(map);
+      compareOverlayRef.current = overlay;
+    }
+
+    applySwipeClip();
+  }, [isComparisonVisible, compareRasterOverlay, compareRasterStyle.opacity, applySwipeClip]);
+
+  // Reaplicar recorte cuando cambia la posición del deslizador
+  useEffect(() => {
+    applySwipeClip();
+  }, [swipePercent, isComparisonVisible, applySwipeClip]);
 
   // Control de cursor y doble clic según herramienta activa
   useEffect(() => {
@@ -413,7 +637,6 @@ export function MapViewport({
       }
     }
 
-    // Vértices geodésicos numerados
     measurement.vertices.forEach((vertex, index) => {
       L.circleMarker([vertex.lat, vertex.lng], {
         radius: index === 0 ? 5.5 : 4.5,
@@ -453,6 +676,33 @@ export function MapViewport({
     }).addTo(layerGroup);
   }, [bioclimPixel, layers.bioclimPixelExtent]);
 
+  // Renderizado del píxel identificado mediante la herramienta de identificación
+  useEffect(() => {
+    const layerGroup = identifyPixelLayerRef.current;
+    if (!layerGroup) return;
+
+    layerGroup.clearLayers();
+    if (!identifyResult?.pixel) return;
+
+    L.rectangle(identifyResult.pixel.bounds, {
+      color: '#0F172A',
+      weight: 2,
+      dashArray: '4 3',
+      fillColor: '#FFFFFF',
+      fillOpacity: 0.18,
+      interactive: false,
+    }).addTo(layerGroup);
+
+    L.circleMarker([identifyResult.pixel.center.lat, identifyResult.pixel.center.lng], {
+      radius: 4,
+      color: '#0F172A',
+      weight: 2,
+      fillColor: '#FFFFFF',
+      fillOpacity: 1,
+      interactive: false,
+    }).addTo(layerGroup);
+  }, [identifyResult]);
+
   // Renderizado opcional de la cobertura geográfica del GeoTIFF cargado
   useEffect(() => {
     const layerGroup = rasterCoverageLayerRef.current;
@@ -479,6 +729,30 @@ export function MapViewport({
       },
     ).addTo(layerGroup);
   }, [rasterBbox, layers.bioclimRasterCoverage]);
+
+  // Renderizado de marcadores de localidades en comparación
+  useEffect(() => {
+    const layerGroup = localitiesLayerRef.current;
+    if (!layerGroup) return;
+
+    layerGroup.clearLayers();
+    if (!layers.comparisonLocalities || comparisonLocalities.length === 0) {
+      return;
+    }
+
+    for (const loc of comparisonLocalities) {
+      const marker = L.marker([loc.coordinates.lat, loc.coordinates.lng], {
+        icon: createLocalityPinIcon(loc.code, loc.markerColor),
+        title: `${loc.code} — ${loc.name}`,
+      });
+      marker.bindTooltip(`${loc.code} · ${loc.name}`, {
+        direction: 'top',
+        offset: [0, -14],
+        className: 'bioclima-measure-tooltip',
+      });
+      marker.addTo(layerGroup);
+    }
+  }, [comparisonLocalities, layers.comparisonLocalities]);
 
   // Navegación programática del mapa
   useEffect(() => {
@@ -509,6 +783,52 @@ export function MapViewport({
     }
   }, [navigationCommand]);
 
+  // Manejo interactivo del deslizador cartográfico (ratón, táctil y teclado)
+  const updateSwipeFromClientX = useCallback(
+    (clientX: number) => {
+      const container = containerRef.current;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pct = ((clientX - rect.left) / rect.width) * 100;
+      const clamped = Math.max(5, Math.min(95, pct));
+      onSwipePercentChange(clamped);
+    },
+    [onSwipePercentChange],
+  );
+
+  const handleSwipePointerDown = (event: PointerEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    isDraggingSwipeRef.current = true;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    updateSwipeFromClientX(event.clientX);
+  };
+
+  const handleSwipePointerMove = (event: PointerEvent<HTMLButtonElement>) => {
+    if (!isDraggingSwipeRef.current) return;
+    event.stopPropagation();
+    updateSwipeFromClientX(event.clientX);
+  };
+
+  const handleSwipePointerUp = (event: PointerEvent<HTMLButtonElement>) => {
+    if (!isDraggingSwipeRef.current) return;
+    event.stopPropagation();
+    isDraggingSwipeRef.current = false;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const handleSwipeKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      onSwipePercentChange(Math.max(5, swipePercent - 5));
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      onSwipePercentChange(Math.min(95, swipePercent + 5));
+    }
+  };
+
   const handleZoomIn = () => {
     mapRef.current?.zoomIn();
   };
@@ -518,15 +838,19 @@ export function MapViewport({
   };
 
   const activeInstruction =
-    toolMode === 'measure-distance'
-      ? measurement.isFinished
-        ? 'Medición de distancia finalizada. Haga clic en el mapa para iniciar un nuevo trazo.'
-        : 'Haga clic en el mapa para agregar vértices. Doble clic para finalizar la distancia.'
-      : toolMode === 'measure-area'
-        ? measurement.isFinished
-          ? 'Polígono finalizado. Haga clic en el mapa para delimitar una nueva superficie.'
-          : 'Haga clic en al menos 3 puntos para delimitar la superficie. Doble clic para cerrar.'
-        : null;
+    toolMode === 'add-locality'
+      ? 'Modo colección múltiple: haga clic sobre el mapa para agregar localidades con BIO1–BIO19.'
+      : toolMode === 'identify'
+        ? 'Modo identificación: haga clic en cualquier punto del mapa para leer el valor original del píxel.'
+        : toolMode === 'measure-distance'
+          ? measurement.isFinished
+            ? 'Medición de distancia finalizada. Haga clic en el mapa para iniciar un nuevo trazo.'
+            : 'Haga clic en el mapa para agregar vértices. Doble clic para finalizar la distancia.'
+          : toolMode === 'measure-area'
+            ? measurement.isFinished
+              ? 'Polígono finalizado. Haga clic en el mapa para delimitar una nueva superficie.'
+              : 'Haga clic en al menos 3 puntos para delimitar la superficie. Doble clic para cerrar.'
+            : null;
 
   return (
     <section
@@ -538,6 +862,62 @@ export function MapViewport({
         className="w-full h-full z-0"
         data-testid="bioclima-map-canvas"
       />
+
+      {/* Deslizador vertical de comparación entre dos variables bioclimáticas */}
+      {isComparisonVisible && primaryRasterOverlay && compareRasterOverlay && (
+        <div
+          aria-hidden="false"
+          className="absolute inset-0 z-[390] pointer-events-none select-none"
+        >
+          {/* Etiquetas discretas izquierda / derecha */}
+          <div
+            className="absolute top-3 flex items-center gap-2 text-[11px] font-mono"
+            style={{
+              left: `calc(${swipePercent}% - 8px)`,
+              transform: 'translateX(-100%)',
+            }}
+          >
+            <span className="px-2 py-1 bg-slate-900/90 text-slate-50 border border-slate-700 rounded">
+              {primaryRasterOverlay.spec.code}
+            </span>
+          </div>
+          <div
+            className="absolute top-3 flex items-center gap-2 text-[11px] font-mono"
+            style={{
+              left: `calc(${swipePercent}% + 8px)`,
+            }}
+          >
+            <span className="px-2 py-1 bg-slate-900/90 text-slate-50 border border-slate-700 rounded">
+              {compareRasterOverlay.spec.code}
+            </span>
+          </div>
+
+          {/* Línea divisoria vertical */}
+          <div
+            className="absolute top-0 bottom-0 w-0.5 bg-slate-900/90 dark:bg-white/90 shadow-xs"
+            style={{ left: `${swipePercent}%`, transform: 'translateX(-50%)' }}
+          />
+
+          {/* Control deslizable accesible */}
+          <button
+            type="button"
+            role="slider"
+            aria-label="Deslizador de comparación entre variables bioclimáticas"
+            aria-valuemin={5}
+            aria-valuemax={95}
+            aria-valuenow={Math.round(swipePercent)}
+            onPointerDown={handleSwipePointerDown}
+            onPointerMove={handleSwipePointerMove}
+            onPointerUp={handleSwipePointerUp}
+            onPointerCancel={handleSwipePointerUp}
+            onKeyDown={handleSwipeKeyDown}
+            style={{ left: `${swipePercent}%`, top: '50%', transform: 'translate(-50%, -50%)' }}
+            className="absolute pointer-events-auto w-9 h-12 flex items-center justify-center bg-white dark:bg-[#111822] text-slate-800 dark:text-slate-100 border border-slate-400 dark:border-slate-500 rounded-md shadow-md cursor-ew-resize hover:bg-slate-50 dark:hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 touch-none"
+          >
+            <GripVertical className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Botón flotante para reabrir panel izquierdo cuando está plegado */}
       {!leftPanelOpen && (
@@ -555,14 +935,21 @@ export function MapViewport({
         </div>
       )}
 
-      {/* Aviso discreto de herramienta de medición activa */}
-      {activeInstruction && (
+      {/* Aviso discreto de herramienta activa */}
+      {activeInstruction && !isComparisonVisible && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[400] max-w-[min(90%,520px)] pointer-events-none">
           <div className="px-3.5 py-2 bg-slate-900/90 dark:bg-[#0B1117]/95 text-slate-50 border border-slate-700/80 rounded-md text-xs leading-snug text-center">
             {activeInstruction}
           </div>
         </div>
       )}
+
+      {/* Ventana de identificación de valor ráster sobre el mapa */}
+      <MapIdentifyPopover
+        loading={identifyLoading}
+        result={identifyResult}
+        onClose={onClearIdentify}
+      />
 
       {/* Controles de navegación del mapa y reapertura del panel derecho */}
       <div className="absolute top-3 right-3 z-[400] flex items-start gap-2">
@@ -614,6 +1001,16 @@ export function MapViewport({
         )}
       </div>
 
+      {/* Leyenda dinámica de capas bioclimáticas */}
+      <DynamicRasterLegend
+        diagnostics={bioclimDiagnostics}
+        primaryStyle={primaryRasterStyle}
+        primaryOverlay={primaryRasterOverlay}
+        compareEnabled={isComparisonVisible}
+        compareStyle={compareRasterStyle}
+        compareOverlay={compareRasterOverlay}
+      />
+
       {/* Barra inferior de lectura continua de coordenadas del cursor */}
       <div
         aria-live="polite"
@@ -624,13 +1021,19 @@ export function MapViewport({
           {cursorCoords ? (
             <>
               <span>
-                Lat <strong className="font-semibold text-slate-900 dark:text-white">{formatDecimalCoord(cursorCoords.lat, 5)}°</strong>
+                Lat{' '}
+                <strong className="font-semibold text-slate-900 dark:text-white">
+                  {formatDecimalCoord(cursorCoords.lat, 5)}°
+                </strong>
               </span>
               <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
                 /
               </span>
               <span>
-                Lon <strong className="font-semibold text-slate-900 dark:text-white">{formatDecimalCoord(cursorCoords.lng, 5)}°</strong>
+                Lon{' '}
+                <strong className="font-semibold text-slate-900 dark:text-white">
+                  {formatDecimalCoord(cursorCoords.lng, 5)}°
+                </strong>
               </span>
             </>
           ) : (

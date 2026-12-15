@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { GeoTIFFImage } from 'geotiff';
 import { WORLDCLIM_MEXICO_URL } from '../config/worldclim';
 import {
   probeRemoteGeoTiffSource,
@@ -76,6 +77,7 @@ export function useBioclimaticCharacterization(selectedCoordinates: Coordinates 
     message: string;
   } | null>(null);
   const [diagnostics, setDiagnostics] = useState<RasterSourceDiagnostics | null>(null);
+  const [rasterImage, setRasterImage] = useState<GeoTIFFImage | null>(null);
   const [remoteProbe, setRemoteProbe] = useState<RemoteProbeDiagnostics | null>(null);
   const [pointResult, setPointResult] = useState<BioclimPointResult>(EMPTY_NO_SOURCE_RESULT);
 
@@ -155,6 +157,7 @@ export function useBioclimaticCharacterization(selectedCoordinates: Coordinates 
       const nextSession = await WorldClimRasterSession.fromLocalFile(file);
       sessionRef.current?.close();
       sessionRef.current = nextSession;
+      setRasterImage(nextSession.getImage());
       setDiagnostics(nextSession.diagnostics);
       setSourceMode('local');
     } catch (error: unknown) {
@@ -196,6 +199,7 @@ export function useBioclimaticCharacterization(selectedCoordinates: Coordinates 
 
       sessionRef.current?.close();
       sessionRef.current = nextSession;
+      setRasterImage(nextSession.getImage());
       setDiagnostics(nextSession.diagnostics);
       setSourceMode('remote');
     } catch (error: unknown) {
@@ -213,6 +217,7 @@ export function useBioclimaticCharacterization(selectedCoordinates: Coordinates 
     probeAbortRef.current?.abort();
     sessionRef.current?.close();
     sessionRef.current = null;
+    setRasterImage(null);
     setDiagnostics(null);
     setSourceError(null);
     setPointResult(EMPTY_NO_SOURCE_RESULT);
@@ -226,6 +231,7 @@ export function useBioclimaticCharacterization(selectedCoordinates: Coordinates 
     sourceLoading,
     sourceError,
     diagnostics,
+    rasterImage,
     remoteProbe,
     pointResult,
     loadLocalFile,
