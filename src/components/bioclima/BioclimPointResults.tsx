@@ -1,4 +1,5 @@
-import { Eye, EyeOff, Loader2, LocateFixed } from 'lucide-react';
+import { Download, Eye, EyeOff, Loader2, LocateFixed, RefreshCw } from 'lucide-react';
+import { CHELSA_CATALOG_BY_CODE } from '../../config/chelsa';
 import {
   HIGHLIGHTED_BIO_CODES,
   PLUVIOMETRIC_VARIABLES,
@@ -9,11 +10,17 @@ import type {
   BioclimPointResult,
   RasterSourceDiagnostics,
 } from '../../types/bioclima';
+import type { ChelsaPointQueryState } from '../../types/chelsa';
+import type { SelectedLocation } from '../../types/geo';
 import { formatDecimalCoord } from '../../utils/geodesy';
+import { exportSinglePointBioclimCsv } from '../../utils/sourceComparisonUtils';
 
 interface BioclimPointResultsProps {
   diagnostics: RasterSourceDiagnostics | null;
   pointResult: BioclimPointResult;
+  selectedLocation?: SelectedLocation | null;
+  chelsaQueryState?: ChelsaPointQueryState | null;
+  onRetryChelsaVariable?: (bioNumber: number) => void;
   showPixelExtent: boolean;
   onTogglePixelExtent: () => void;
   onZoomToPixel: (bounds: [[number, number], [number, number]]) => void;
@@ -40,9 +47,15 @@ function formatBandValue(reading: BioclimBandReading): string {
 function BioclimVariableTable({
   title,
   readings,
+  isChelsaSource,
+  chelsaQueryState,
+  onRetryChelsaVariable,
 }: {
   title: string;
   readings: BioclimBandReading[];
+  isChelsaSource: boolean;
+  chelsaQueryState?: ChelsaPointQueryState | null;
+  onRetryChelsaVariable?: (bioNumber: number) => void;
 }) {
   return (
     <div className="space-y-2">
@@ -61,6 +74,12 @@ function BioclimVariableTable({
               const formatted = formatBandValue(reading);
               const isNoData = reading.status === 'nodata';
               const isZero = reading.status === 'zero';
+              const chelsaMeta = isChelsaSource
+                ? CHELSA_CATALOG_BY_CODE.get(reading.spec.code)
+                : undefined;
+              const chelsaBand = chelsaQueryState?.bands[reading.spec.index];
+              const isBandError = chelsaBand?.status === 'error';
+              const isBandLoading = chelsaBand?.status === 'loading';
 
               return (
                 <tr
@@ -77,9 +96,27 @@ function BioclimVariableTable({
                     <p className="text-[10.5px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
                       {reading.spec.description}
                     </p>
+                    {chelsaMeta && (
+                      <p className="text-[10px] text-teal-800/90 dark:text-teal-400/90 leading-snug mt-0.5">
+                        {chelsaMeta.homologatedWithWorldClim
+                          ? `Homologado con WorldClim · ${chelsaMeta.transformationNote}`
+                          : chelsaMeta.transformationNote}
+                      </p>
+                    )}
                   </td>
                   <td className="py-2 pl-1.5 pr-2.5 text-right whitespace-nowrap">
-                    {isNoData ? (
+                    {isBandLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-600 dark:text-teal-400 inline" />
+                    ) : isBandError && onRetryChelsaVariable ? (
+                      <button
+                        type="button"
+                        onClick={() => onRetryChelsaVariable(reading.spec.index + 1)}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 rounded cursor-pointer"
+                      >
+                        <RefreshCw className="w-2.5 h-2.5" />
+                        <span>Reintentar</span>
+                      </button>
+                    ) : isNoData ? (
                       <span className="font-mono text-[11px] italic text-amber-700 dark:text-amber-400">
                         NoData
                       </span>
@@ -112,6 +149,9 @@ function BioclimVariableTable({
 export function BioclimPointResults({
   diagnostics,
   pointResult,
+  selectedLocation,
+  chelsaQueryState,
+  onRetryChelsaVariable,
   showPixelExtent,
   onTogglePixelExtent,
   onZoomToPixel,
@@ -127,6 +167,26 @@ export function BioclimPointResults({
     (item): item is BioclimBandReading => Boolean(item),
   );
 
+  const datasetLabel = diagnostics?.datasetName ?? 'WorldClim 2.1';
+  const periodLabel = diagnostics?.period ?? '1970–2000';
+  const isChelsaSource = Boolean(
+    chelsaQueryState || diagnostics?.datasetName.toUpperCase().includes('CHELSA'),
+  );
+  const failedChelsaBands = chelsaQueryState
+    ? chelsaQueryState.bands.filter((b) => b.status === 'error')
+    : [];
+
+  const handleExportCsv = () => {
+    if (!pointResult.queryCoords || pointResult.readings.length === 0) return;
+    exportSinglePointBioclimCsv({
+      pointResult,
+      datasetName: datasetLabel,
+      period: periodLabel,
+      coords: pointResult.queryCoords,
+      localityName: selectedLocation?.locality?.primaryName,
+    });
+  };
+
   return (
     <section className="p-4 space-y-4" aria-labelledby="results-bioclim-heading">
       <div className="flex items-baseline justify-between gap-2">
@@ -136,8 +196,8 @@ export function BioclimPointResults({
         >
           Caracterización bioclimática por punto
         </h3>
-        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-          WorldClim 2.1 · 1970–2000
+        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 text-right">
+          {datasetLabel} · {periodLabel}
         </span>
       </div>
 
@@ -148,12 +208,13 @@ export function BioclimPointResults({
             Fuente ráster no cargada
           </p>
           <p>
-            Cargue el archivo GeoTIFF multibanda{' '}
+            Seleccione una fuente climática en el panel izquierdo (por ejemplo{' '}
+            <span className="font-mono text-slate-800 dark:text-slate-200">CHELSA 2.1</span> en
+            línea o cargue el archivo GeoTIFF{' '}
             <span className="font-mono text-slate-800 dark:text-slate-200">
               MEX_wc2.1_30s_bio.tif
-            </span>{' '}
-            o verifique una fuente remota compatible en el panel izquierdo para extraer las 19
-            variables bioclimáticas (BIO1–BIO19) del punto seleccionado.
+            </span>
+            ) para extraer las 19 variables bioclimáticas (BIO1–BIO19) del punto seleccionado.
           </p>
         </div>
       )}
@@ -166,17 +227,40 @@ export function BioclimPointResults({
           </p>
           <p>
             Seleccione un punto sobre el mapa, ingrese coordenadas o busque una localidad dentro de
-            la cobertura del archivo para recuperar los valores originales del píxel sin
+            la cobertura de {datasetLabel} para recuperar los valores originales del píxel sin
             interpolación.
           </p>
         </div>
       )}
 
-      {/* Estado 3: Leyendo píxel */}
+      {/* Estado 3: Leyendo píxel (con progreso 1..19 para CHELSA COG) */}
       {pointResult.status === 'loading' && (
-        <div className="flex items-center gap-2 py-2 text-xs text-slate-600 dark:text-slate-400">
-          <Loader2 className="w-4 h-4 animate-spin text-teal-700 dark:text-teal-400 shrink-0" />
-          <span>Leyendo las 19 bandas del píxel en el archivo GeoTIFF...</span>
+        <div className="space-y-2 py-1">
+          <div className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
+            <span className="inline-flex items-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin text-teal-700 dark:text-teal-400 shrink-0" />
+              <span>
+                {chelsaQueryState
+                  ? 'Consultando archivos COG de CHELSA 2.1...'
+                  : 'Leyendo las 19 bandas del píxel en el archivo GeoTIFF...'}
+              </span>
+            </span>
+            {chelsaQueryState && (
+              <span className="font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-200">
+                {chelsaQueryState.completedCount}/19
+              </span>
+            )}
+          </div>
+          {chelsaQueryState && (
+            <div className="h-1.5 w-full bg-slate-200 dark:bg-slate-800 rounded overflow-hidden">
+              <div
+                className="h-full bg-teal-600 dark:bg-teal-500 transition-all duration-150"
+                style={{
+                  width: `${Math.round((chelsaQueryState.completedCount / 19) * 100)}%`,
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -210,8 +294,8 @@ export function BioclimPointResults({
             Píxel sin datos climáticos (NoData en las 19 bandas)
           </p>
           <p className="text-amber-900/90 dark:text-amber-300/90 leading-relaxed">
-            El punto se encuentra dentro de la extensión del archivo, pero la celda corresponde a
-            una zona enmascarada o cuerpo de agua sin registro en WorldClim 2.1. Este estado es
+            El punto se encuentra dentro de la extensión de {datasetLabel}, pero la celda
+            corresponde a una zona enmascarada o cuerpo de agua sin registro. Este estado es
             distinto de un valor numérico cero (0).
           </p>
           <div className="text-[11px] font-mono tabular-nums text-amber-900 dark:text-amber-200 space-y-0.5">
@@ -316,8 +400,37 @@ export function BioclimPointResults({
                 <LocateFixed className="w-3.5 h-3.5" />
                 <span>Acercar al píxel</span>
               </button>
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="h-8 px-2.5 inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-800 dark:text-slate-100 bg-white dark:bg-[#111822] hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5 text-teal-700 dark:text-teal-400" />
+                <span>CSV</span>
+              </button>
             </div>
           </div>
+
+          {failedChelsaBands.length > 0 && onRetryChelsaVariable && (
+            <div className="p-2.5 rounded-md bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/70 space-y-1.5 text-[11px]">
+              <p className="font-semibold text-rose-900 dark:text-rose-200">
+                {failedChelsaBands.length} variable(s) sin recuperar en CHELSA 2.1:
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {failedChelsaBands.map((band) => (
+                  <button
+                    key={band.meta.code}
+                    type="button"
+                    onClick={() => onRetryChelsaVariable(band.meta.bioNumber)}
+                    className="h-6 px-2 inline-flex items-center gap-1 font-mono text-[10.5px] font-medium bg-white dark:bg-[#111822] text-rose-800 dark:text-rose-200 border border-rose-300 dark:border-rose-700 rounded cursor-pointer hover:bg-rose-50 dark:hover:bg-rose-950/60"
+                  >
+                    <RefreshCw className="w-2.5 h-2.5" />
+                    <span>Reintentar {band.meta.code}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Resumen de estado de las 19 bandas (texto limpio sin píldoras) */}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
@@ -402,12 +515,18 @@ export function BioclimPointResults({
           <BioclimVariableTable
             title="Variables térmicas (BIO1–BIO11)"
             readings={thermalReadings}
+            isChelsaSource={isChelsaSource}
+            chelsaQueryState={chelsaQueryState}
+            onRetryChelsaVariable={onRetryChelsaVariable}
           />
 
           {/* Tabla separada: Variables pluviométricas (BIO12–BIO19) */}
           <BioclimVariableTable
             title="Variables pluviométricas (BIO12–BIO19)"
             readings={pluviometricReadings}
+            isChelsaSource={isChelsaSource}
+            chelsaQueryState={chelsaQueryState}
+            onRetryChelsaVariable={onRetryChelsaVariable}
           />
         </div>
       )}

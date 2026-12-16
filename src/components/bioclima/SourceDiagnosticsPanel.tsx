@@ -1,6 +1,11 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronUp, ExternalLink } from 'lucide-react';
 import {
+  CHELSA_DATASET_DOC_URL,
+  CHELSA_PAPER_DOI_URL,
+  CHELSA_TECH_DOC_URL,
+} from '../../config/chelsa';
+import {
   WORLDCLIM_BIOCLIM_DOC_URL,
   WORLDCLIM_DATA_DOC_URL,
 } from '../../config/worldclim';
@@ -10,10 +15,12 @@ import type {
   RemoteProbeDiagnostics,
   RemoteProtocolStatus,
 } from '../../types/bioclima';
+import type { ChelsaConnectivityProbe } from '../../types/chelsa';
 
 interface SourceDiagnosticsPanelProps {
   diagnostics: RasterSourceDiagnostics | null;
   remoteProbe: RemoteProbeDiagnostics | null;
+  chelsaBio1Probe?: ChelsaConnectivityProbe | null;
 }
 
 const PROTOCOL_LABELS: Record<RemoteProtocolStatus, string> = {
@@ -27,10 +34,11 @@ const PROTOCOL_LABELS: Record<RemoteProtocolStatus, string> = {
 export function SourceDiagnosticsPanel({
   diagnostics,
   remoteProbe,
+  chelsaBio1Probe,
 }: SourceDiagnosticsPanelProps) {
   const [expanded, setExpanded] = useState(true);
 
-  if (!diagnostics && !remoteProbe) {
+  if (!diagnostics && !remoteProbe && !chelsaBio1Probe) {
     return null;
   }
 
@@ -220,6 +228,44 @@ export function SourceDiagnosticsPanel({
             </div>
           )}
 
+          {/* Registro de verificación CHELSA 2.1 BIO1 */}
+          {chelsaBio1Probe && (
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 space-y-1.5">
+              <span className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                Verificación CHELSA 2.1 (BIO1)
+              </span>
+              <dl className="space-y-1 text-[11.5px]">
+                <div className="flex items-baseline justify-between gap-3">
+                  <dt className="text-slate-500 dark:text-slate-400">CORS / HTTP 206</dt>
+                  <dd
+                    className={`font-mono text-right ${
+                      chelsaBio1Probe.corsCompatible && chelsaBio1Probe.range206Supported
+                        ? 'text-teal-700 dark:text-teal-400'
+                        : 'text-amber-700 dark:text-amber-400'
+                    }`}
+                  >
+                    {chelsaBio1Probe.corsCompatible ? 'CORS OK' : 'CORS bloqueado'} ·{' '}
+                    {chelsaBio1Probe.range206Supported ? '206 OK' : 'Sin 206'}
+                  </dd>
+                </div>
+                {chelsaBio1Probe.sampleCelsiusValue !== null && (
+                  <div className="flex items-baseline justify-between gap-3">
+                    <dt className="text-slate-500 dark:text-slate-400">
+                      Píxel prueba ({chelsaBio1Probe.sampleLocationName})
+                    </dt>
+                    <dd className="font-mono tabular-nums text-right text-slate-800 dark:text-slate-200">
+                      {chelsaBio1Probe.sampleCelsiusValue.toFixed(2)} °C (crudo{' '}
+                      {chelsaBio1Probe.sampleRawValue})
+                    </dd>
+                  </div>
+                )}
+              </dl>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-snug">
+                {chelsaBio1Probe.detail}
+              </p>
+            </div>
+          )}
+
           <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
             <a
               href={WORLDCLIM_DATA_DOC_URL}
@@ -227,7 +273,7 @@ export function SourceDiagnosticsPanel({
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-400 hover:underline"
             >
-              <span>Especificación WorldClim 2.1</span>
+              <span>WorldClim 2.1</span>
               <ExternalLink className="w-3 h-3" />
             </a>
             <a
@@ -236,7 +282,34 @@ export function SourceDiagnosticsPanel({
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-400 hover:underline"
             >
-              <span>Definición BIO1–BIO19</span>
+              <span>BIO1–BIO19</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            <a
+              href={CHELSA_DATASET_DOC_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-400 hover:underline"
+            >
+              <span>CHELSA-bioclim</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            <a
+              href={CHELSA_TECH_DOC_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-400 hover:underline"
+            >
+              <span>EnviDat</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+            <a
+              href={CHELSA_PAPER_DOI_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-400 hover:underline"
+            >
+              <span>DOI 10.5194/essd-14-5573-2022</span>
               <ExternalLink className="w-3 h-3" />
             </a>
           </div>

@@ -1,16 +1,19 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeft, Download } from 'lucide-react';
+import { ArrowLeft, Download, FileDown, Loader2 } from 'lucide-react';
 import {
   BIOCLIM_VARIABLES,
   PLUVIOMETRIC_VARIABLES,
   THERMAL_VARIABLES,
 } from '../../config/worldclim';
+import { generateComparisonBioclimPdf } from '../../services/pdfReportService';
 import type {
   BioclimLocalityRecord,
   ComparisonViewTab,
   DistanceMetric,
   NormalizationMethod,
 } from '../../types/comparison';
+import type { BasemapId } from '../../types/geo';
+import type { PdfDpiOption } from '../../types/pdf';
 import {
   computeBioclimaticDistanceMatrix,
   computeDifferenceMatrix,
@@ -32,6 +35,7 @@ import {
 interface BioclimComparisonWorkspaceProps {
   isOpen: boolean;
   isDark: boolean;
+  basemap: BasemapId;
   localities: BioclimLocalityRecord[];
   selectedVariableCodes: string[];
   normalization: NormalizationMethod;
@@ -56,6 +60,7 @@ const VIEW_TABS: { id: ComparisonViewTab; label: string }[] = [
 export function BioclimComparisonWorkspace({
   isOpen,
   isDark,
+  basemap,
   localities,
   selectedVariableCodes,
   normalization,
@@ -69,6 +74,10 @@ export function BioclimComparisonWorkspace({
   const [activeTab, setActiveTab] = useState<ComparisonViewTab>('table');
   const [tableScaleMode, setTableScaleMode] = useState<'raw' | 'transformed'>('raw');
   const [singleVariableCode, setSingleVariableCode] = useState<string>('BIO1');
+  const [pdfDpi, setPdfDpi] = useState<PdfDpiOption>(300);
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [pdfStatus, setPdfStatus] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
 
   const effectiveSingleCode = selectedVariableCodes.includes(singleVariableCode)
     ? singleVariableCode
@@ -160,6 +169,34 @@ export function BioclimComparisonWorkspace({
     );
   };
 
+  const handleDownloadComparisonPdf = async () => {
+    if (localities.length === 0 || pdfLoading) return;
+    setPdfLoading(true);
+    setPdfError(null);
+    setPdfStatus(`Preparando informe comparativo a ${pdfDpi} DPI...`);
+    try {
+      await generateComparisonBioclimPdf({
+        localities,
+        selectedVariableCodes,
+        normalization,
+        distanceMetric,
+        singleVariableCode: effectiveSingleCode,
+        basemap,
+        dpi: pdfDpi,
+        onProgress: (msg) => setPdfStatus(msg),
+      });
+    } catch (err) {
+      setPdfError(
+        err instanceof Error
+          ? err.message
+          : 'No fue posible generar el informe PDF comparativo.',
+      );
+    } finally {
+      setPdfLoading(false);
+      setPdfStatus(null);
+    }
+  };
+
   return (
     <div
       role="dialog"
@@ -190,37 +227,100 @@ export function BioclimComparisonWorkspace({
           </div>
         </div>
 
-        {/* Selector de transformación adimensional */}
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
-            Escala multivariada:
-          </span>
-          <div className="inline-flex p-0.5 bg-slate-100 dark:bg-[#0B1117] border border-slate-200 dark:border-slate-800 rounded-md">
+        {/* Selector de transformación adimensional y exportación PDF 300/600 DPI */}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap">
+              Escala multivariada:
+            </span>
+            <div className="inline-flex p-0.5 bg-slate-100 dark:bg-[#0B1117] border border-slate-200 dark:border-slate-800 rounded-md">
+              <button
+                type="button"
+                onClick={() => onNormalizationChange('minmax')}
+                className={`h-7 px-2.5 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                  normalization === 'minmax'
+                    ? 'bg-white dark:bg-[#1A2431] text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                Min–Max [0, 1]
+              </button>
+              <button
+                type="button"
+                onClick={() => onNormalizationChange('zscore')}
+                className={`h-7 px-2.5 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                  normalization === 'zscore'
+                    ? 'bg-white dark:bg-[#1A2431] text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                Puntuaciones Z
+              </button>
+            </div>
+          </div>
+
+          <div
+            className="hidden sm:block w-px h-5 bg-slate-200 dark:bg-slate-800"
+            aria-hidden="true"
+          />
+
+          <div className="flex items-center gap-1.5">
+            <div
+              role="group"
+              aria-label="Resolución del informe PDF comparativo"
+              className="inline-flex p-0.5 bg-slate-100 dark:bg-[#0B1117] border border-slate-200 dark:border-slate-800 rounded-md"
+            >
+              {([300, 600] as const).map((dpiOption) => (
+                <button
+                  key={dpiOption}
+                  type="button"
+                  disabled={pdfLoading}
+                  onClick={() => setPdfDpi(dpiOption)}
+                  className={`h-7 px-2 text-[11px] font-mono tabular-nums font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                    pdfDpi === dpiOption
+                      ? 'bg-white dark:bg-[#1A2431] text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {dpiOption} DPI
+                </button>
+              ))}
+            </div>
+
             <button
               type="button"
-              onClick={() => onNormalizationChange('minmax')}
-              className={`h-7 px-2.5 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
-                normalization === 'minmax'
-                  ? 'bg-white dark:bg-[#1A2431] text-slate-900 dark:text-slate-100 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
+              disabled={localities.length === 0 || pdfLoading}
+              onClick={() => void handleDownloadComparisonPdf()}
+              className="h-8 px-3 inline-flex items-center gap-1.5 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 disabled:opacity-50 rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              Min–Max [0, 1]
-            </button>
-            <button
-              type="button"
-              onClick={() => onNormalizationChange('zscore')}
-              className={`h-7 px-2.5 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
-                normalization === 'zscore'
-                  ? 'bg-white dark:bg-[#1A2431] text-slate-900 dark:text-slate-100 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              Puntuaciones Z
+              {pdfLoading ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  <span>Generando PDF...</span>
+                </>
+              ) : (
+                <>
+                  <FileDown className="w-3.5 h-3.5 shrink-0" />
+                  <span>Descargar informe PDF</span>
+                </>
+              )}
             </button>
           </div>
         </div>
       </div>
+
+      {(pdfStatus || pdfError) && (
+        <div
+          role={pdfError ? 'alert' : 'status'}
+          className={`px-4 py-1.5 text-xs border-b shrink-0 ${
+            pdfError
+              ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+              : 'bg-teal-50/70 dark:bg-teal-950/30 border-teal-200/80 dark:border-teal-900 text-teal-900 dark:text-teal-200'
+          }`}
+        >
+          {pdfError || pdfStatus}
+        </div>
+      )}
 
       {/* Cuerpo principal: barra lateral de variables + panel de visualizaciones */}
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">

@@ -181,11 +181,12 @@ export function useLocalityComparison() {
       coords: Coordinates,
       rasterImage: GeoTIFFImage | null,
       diagnostics: RasterSourceDiagnostics | null,
+      customPointExtractor?: (c: Coordinates) => Promise<BioclimPointResult>,
     ): Promise<boolean> => {
-      if (!rasterImage || !diagnostics) {
+      if (!diagnostics || (!rasterImage && !customPointExtractor)) {
         setStatusMessage({
           type: 'error',
-          text: 'Cargue el archivo GeoTIFF de WorldClim 2.1 antes de registrar múltiples localidades.',
+          text: 'Cargue una fuente climática (WorldClim 2.1, CHELSA 2.1 o GeoTIFF) antes de registrar múltiples localidades.',
         });
         return false;
       }
@@ -194,34 +195,71 @@ export function useLocalityComparison() {
       setStatusMessage(null);
 
       try {
-        const extracted = await identifyRasterValuesAtPoint(
-          rasterImage,
-          diagnostics,
-          coords,
-          ALL_BAND_INDICES,
-        );
-
-        if (extracted.status === 'out-of-bounds') {
-          setStatusMessage({
-            type: 'error',
-            text: 'El punto marcado se ubica fuera de la cobertura geográfica del GeoTIFF.',
-          });
-          return false;
-        }
-
-        if (extracted.status === 'all-nodata') {
-          setStatusMessage({
-            type: 'error',
-            text: 'El píxel seleccionado contiene NoData en las 19 bandas (cuerpo de agua o máscara).',
-          });
-          return false;
-        }
-
         const values: Record<string, number | null> = {};
         const valueStatuses: Record<string, RasterValueStatus> = {};
-        for (const entry of extracted.entries) {
-          values[entry.spec.code] = entry.value;
-          valueStatuses[entry.spec.code] = entry.status;
+        let pixelCenter: Coordinates | null = null;
+
+        if (rasterImage) {
+          const extracted = await identifyRasterValuesAtPoint(
+            rasterImage,
+            diagnostics,
+            coords,
+            ALL_BAND_INDICES,
+          );
+
+          if (extracted.status === 'out-of-bounds') {
+            setStatusMessage({
+              type: 'error',
+              text: 'El punto marcado se ubica fuera de la cobertura geográfica de la fuente ráster.',
+            });
+            return false;
+          }
+
+          if (extracted.status === 'all-nodata') {
+            setStatusMessage({
+              type: 'error',
+              text: 'El píxel seleccionado contiene NoData en las 19 bandas (cuerpo de agua o máscara).',
+            });
+            return false;
+          }
+
+          for (const entry of extracted.entries) {
+            values[entry.spec.code] = entry.value;
+            valueStatuses[entry.spec.code] = entry.status;
+          }
+          pixelCenter = extracted.pixel?.center ?? null;
+        } else if (customPointExtractor) {
+          const extracted = await customPointExtractor(coords);
+
+          if (extracted.status === 'out-of-bounds') {
+            setStatusMessage({
+              type: 'error',
+              text: 'El punto marcado se ubica fuera de la cobertura geográfica de la fuente climática.',
+            });
+            return false;
+          }
+          if (extracted.status === 'all-nodata') {
+            setStatusMessage({
+              type: 'error',
+              text: 'El píxel seleccionado contiene NoData en las 19 bandas.',
+            });
+            return false;
+          }
+          if (extracted.status !== 'ok' || extracted.readings.length === 0) {
+            setStatusMessage({
+              type: 'error',
+              text:
+                extracted.errorMessage ||
+                'No fue posible recuperar las 19 variables bioclimáticas de este punto.',
+            });
+            return false;
+          }
+
+          for (const reading of extracted.readings) {
+            values[reading.spec.code] = reading.value;
+            valueStatuses[reading.spec.code] = reading.status;
+          }
+          pixelCenter = extracted.pixel?.center ?? null;
         }
 
         const recordId = createRecordId();
@@ -234,7 +272,7 @@ export function useLocalityComparison() {
             code: assignedCode,
             name: `Localidad ${prev.length + 1}`,
             coordinates: coords,
-            pixelCenter: extracted.pixel?.center ?? null,
+            pixelCenter,
             markerColor: nextMarkerColor(prev),
             values,
             valueStatuses,
@@ -249,7 +287,7 @@ export function useLocalityComparison() {
 
         setStatusMessage({
           type: 'info',
-          text: `Localidad ${assignedCode} registrada con 19 variables BIO.`,
+          text: `Localidad ${assignedCode} registrada con 19 variables BIO (${diagnostics.datasetName}).`,
         });
 
         // Enriquecer nombre automáticamente con geocodificación inversa si el usuario no la ha renombrado

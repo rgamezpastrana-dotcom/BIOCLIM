@@ -3,17 +3,25 @@ import {
   Check,
   Copy,
   Crosshair,
+  FileDown,
   Loader2,
   PanelRightClose,
   Trash2,
   Undo2,
 } from 'lucide-react';
 import { BASEMAP_CONFIGS } from '../../config/basemaps';
+import { generatePointBioclimPdf } from '../../services/pdfReportService';
+import type { PdfDpiOption } from '../../types/pdf';
 import type {
   BioclimPointResult,
   RasterSourceDiagnostics,
   RemoteProbeDiagnostics,
 } from '../../types/bioclima';
+import type {
+  ChelsaConnectivityProbe,
+  ChelsaPointQueryState,
+  ClimateSourceMode,
+} from '../../types/chelsa';
 import type {
   BasemapId,
   MapToolMode,
@@ -33,6 +41,7 @@ import {
 } from '../../utils/geodesy';
 import { BioclimPointResults } from '../bioclima/BioclimPointResults';
 import { SourceDiagnosticsPanel } from '../bioclima/SourceDiagnosticsPanel';
+import { WorldClimChelsaComparisonPanel } from '../bioclima/WorldClimChelsaComparisonPanel';
 
 interface RightResultsPanelProps {
   isOpen: boolean;
@@ -47,10 +56,19 @@ interface RightResultsPanelProps {
   onUndoMeasurementVertex: () => void;
   onFinishMeasurement: () => void;
   onClearMeasurement: () => void;
-  // Módulo bioclimático WorldClim 2.1
+  // Fuente climática activa y resultados
+  climateSource: ClimateSourceMode;
   bioclimDiagnostics: RasterSourceDiagnostics | null;
   bioclimRemoteProbe: RemoteProbeDiagnostics | null;
   bioclimPointResult: BioclimPointResult;
+  worldclimDiagnostics: RasterSourceDiagnostics | null;
+  worldclimPointResult: BioclimPointResult;
+  chelsaDiagnostics: RasterSourceDiagnostics | null;
+  chelsaPointResult: BioclimPointResult;
+  chelsaQueryState: ChelsaPointQueryState;
+  chelsaIsCogHosting: boolean;
+  chelsaBio1Probe: ChelsaConnectivityProbe | null;
+  onRetryChelsaVariable: (bioNumber: number) => void;
   showPixelExtent: boolean;
   onTogglePixelExtent: () => void;
   onZoomToPixel: (bounds: [[number, number], [number, number]]) => void;
@@ -76,17 +94,31 @@ export function RightResultsPanel({
   onUndoMeasurementVertex,
   onFinishMeasurement,
   onClearMeasurement,
+  climateSource,
   bioclimDiagnostics,
   bioclimRemoteProbe,
   bioclimPointResult,
+  worldclimDiagnostics,
+  worldclimPointResult,
+  chelsaDiagnostics,
+  chelsaPointResult,
+  chelsaQueryState,
+  chelsaIsCogHosting,
+  chelsaBio1Probe,
+  onRetryChelsaVariable,
   showPixelExtent,
   onTogglePixelExtent,
   onZoomToPixel,
 }: RightResultsPanelProps) {
   const [copied, setCopied] = useState(false);
+  const [pdfDpi, setPdfDpi] = useState<PdfDpiOption>(300);
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [pdfStatus, setPdfStatus] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
 
   useEffect(() => {
     setCopied(false);
+    setPdfError(null);
   }, [selectedLocation?.coordinates.lat, selectedLocation?.coordinates.lng]);
 
   if (!isOpen) return null;
@@ -118,6 +150,31 @@ export function RightResultsPanel({
     } catch {
       // Respaldo si el portapapeles no está disponible en el contexto
       setCopied(false);
+    }
+  };
+
+  const handleExportPointPdf = async () => {
+    if (!selectedLocation || pdfLoading) return;
+    setPdfLoading(true);
+    setPdfError(null);
+    setPdfStatus(`Preparando informe a ${pdfDpi} DPI...`);
+    try {
+      await generatePointBioclimPdf({
+        selectedLocation,
+        pointResult: bioclimPointResult,
+        diagnostics: bioclimDiagnostics,
+        basemap,
+        viewportZoom: viewport.zoom,
+        dpi: pdfDpi,
+        onProgress: (msg) => setPdfStatus(msg),
+      });
+    } catch (err) {
+      setPdfError(
+        err instanceof Error ? err.message : 'No fue posible generar el informe PDF del punto.',
+      );
+    } finally {
+      setPdfLoading(false);
+      setPdfStatus(null);
     }
   };
 
@@ -339,23 +396,104 @@ export function RightResultsPanel({
                   <span>Limpiar</span>
                 </button>
               </div>
+
+              {/* Exportación a PDF (300 / 600 DPI) con mapa de ubicación y tabla BIO1–BIO19 */}
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800/80 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                    Informe PDF del punto
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="Resolución del informe PDF puntual"
+                    className="inline-flex p-0.5 bg-slate-100 dark:bg-[#0B1117] border border-slate-200 dark:border-slate-800 rounded"
+                  >
+                    {([300, 600] as const).map((dpiOption) => (
+                      <button
+                        key={dpiOption}
+                        type="button"
+                        disabled={pdfLoading}
+                        onClick={() => setPdfDpi(dpiOption)}
+                        className={`h-6 px-2 text-[10.5px] font-mono tabular-nums font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                          pdfDpi === dpiOption
+                            ? 'bg-white dark:bg-[#1A2431] text-slate-900 dark:text-slate-100 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        {dpiOption} DPI
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={pdfLoading}
+                  onClick={() => void handleExportPointPdf()}
+                  className="w-full h-9 px-3 inline-flex items-center justify-center gap-1.5 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 disabled:opacity-60 rounded-md transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-2 focus-visible:outline-teal-600"
+                >
+                  {pdfLoading ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      <span>Generando PDF ({pdfDpi} DPI)...</span>
+                    </>
+                  ) : (
+                    <>
+                      <FileDown className="w-3.5 h-3.5 shrink-0" />
+                      <span>Descargar PDF con tabla y mapa</span>
+                    </>
+                  )}
+                </button>
+
+                {pdfStatus && (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">{pdfStatus}</p>
+                )}
+                {pdfError && (
+                  <p role="alert" className="text-[11px] text-rose-700 dark:text-rose-400">
+                    {pdfError}
+                  </p>
+                )}
+              </div>
             </div>
           )}
         </section>
 
-        {/* 1b. Caracterización bioclimática por punto (WorldClim 2.1) */}
-        <BioclimPointResults
-          diagnostics={bioclimDiagnostics}
-          pointResult={bioclimPointResult}
-          showPixelExtent={showPixelExtent}
-          onTogglePixelExtent={onTogglePixelExtent}
-          onZoomToPixel={onZoomToPixel}
-        />
+        {/* 1b. Caracterización bioclimática por punto o Comparación WorldClim–CHELSA */}
+        {climateSource === 'compare-sources' ? (
+          <WorldClimChelsaComparisonPanel
+            selectedLocation={selectedLocation}
+            worldclimDiagnostics={worldclimDiagnostics}
+            worldclimPointResult={worldclimPointResult}
+            chelsaDiagnostics={chelsaDiagnostics}
+            chelsaPointResult={chelsaPointResult}
+            chelsaQueryState={chelsaQueryState}
+            chelsaIsCogHosting={chelsaIsCogHosting}
+            onRetryChelsaVariable={onRetryChelsaVariable}
+            basemap={basemap}
+            viewportZoom={viewport.zoom}
+          />
+        ) : (
+          <BioclimPointResults
+            diagnostics={bioclimDiagnostics}
+            pointResult={bioclimPointResult}
+            selectedLocation={selectedLocation}
+            chelsaQueryState={
+              climateSource === 'chelsa' && chelsaIsCogHosting ? chelsaQueryState : null
+            }
+            onRetryChelsaVariable={
+              climateSource === 'chelsa' && chelsaIsCogHosting ? onRetryChelsaVariable : undefined
+            }
+            showPixelExtent={showPixelExtent}
+            onTogglePixelExtent={onTogglePixelExtent}
+            onZoomToPixel={onZoomToPixel}
+          />
+        )}
 
         {/* 1c. Panel de diagnóstico de la fuente de información */}
         <SourceDiagnosticsPanel
           diagnostics={bioclimDiagnostics}
           remoteProbe={bioclimRemoteProbe}
+          chelsaBio1Probe={chelsaBio1Probe}
         />
 
         {/* 2. Resultados de medición de distancias y superficies */}

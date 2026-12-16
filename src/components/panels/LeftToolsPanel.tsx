@@ -24,6 +24,12 @@ import type {
   RasterSourceDiagnostics,
   RemoteProbeDiagnostics,
 } from '../../types/bioclima';
+import type {
+  ChelsaConnectivityProbe,
+  ChelsaHostingMode,
+  ClimateSourceMode,
+  CustomScaleProfile,
+} from '../../types/chelsa';
 import type { BioclimLocalityRecord, LocalityCollection } from '../../types/comparison';
 import type {
   BasemapId,
@@ -42,7 +48,7 @@ import type {
 } from '../../types/visualization';
 import { formatDecimalCoord, validateManualCoordinates } from '../../utils/geodesy';
 import { BioclimLayerSelectorPanel } from '../bioclima/BioclimLayerSelectorPanel';
-import { BioclimSourceControl } from '../bioclima/BioclimSourceControl';
+import { ClimateSourcePanel } from '../bioclima/ClimateSourcePanel';
 import { LocalityCollectionPanel } from '../comparison/LocalityCollectionPanel';
 
 interface LeftToolsPanelProps {
@@ -62,12 +68,16 @@ interface LeftToolsPanelProps {
   onUndoMeasurementVertex: () => void;
   onFinishMeasurement: () => void;
   onClearMeasurement: () => void;
-  // Módulo de caracterización bioclimática (WorldClim 2.1)
+  // Selector de fuente climática y fuentes WorldClim / CHELSA / Personalizado
+  climateSource: ClimateSourceMode;
+  onClimateSourceChange: (mode: ClimateSourceMode) => void;
   bioclimSourceMode: BioclimSourceMode;
   bioclimRemoteUrl: string;
   bioclimSourceLoading: boolean;
   bioclimSourceError: { category: BioclimErrorCategory; message: string } | null;
   bioclimDiagnostics: RasterSourceDiagnostics | null;
+  activeDiagnostics: RasterSourceDiagnostics | null;
+  layerDiagnostics: RasterSourceDiagnostics | null;
   bioclimRemoteProbe: RemoteProbeDiagnostics | null;
   bioclimPixel: PixelGeometry | null;
   onBioclimSourceModeChange: (mode: BioclimSourceMode) => void;
@@ -76,6 +86,44 @@ interface LeftToolsPanelProps {
   onConnectRemoteGeoTiff: (url: string) => void;
   onUnloadGeoTiff: () => void;
   onFocusRasterCoverage: () => void;
+  // CHELSA 2.1
+  chelsaHostingMode: ChelsaHostingMode;
+  chelsaIsCogHosting: boolean;
+  chelsaBaseUrl: string;
+  chelsaMultibandUrl: string;
+  chelsaMultibandScaleProfile: CustomScaleProfile;
+  chelsaBio1Probe: ChelsaConnectivityProbe | null;
+  chelsaProbingBio1: boolean;
+  chelsaDiagnostics: RasterSourceDiagnostics | null;
+  chelsaMultibandLoading: boolean;
+  chelsaMultibandError: string | null;
+  onChelsaHostingModeChange: (mode: ChelsaHostingMode) => void;
+  onChelsaBaseUrlChange: (url: string) => void;
+  onChelsaMultibandUrlChange: (url: string) => void;
+  onChelsaMultibandScaleProfileChange: (profile: CustomScaleProfile) => void;
+  onRunChelsaBio1Test: () => void;
+  onChelsaLoadLocalMultiband: (file: File) => void;
+  onChelsaConnectRemoteMultiband: (url: string) => void;
+  onChelsaUnloadMultiband: () => void;
+  // GeoTIFF personalizado
+  customDiagnostics: RasterSourceDiagnostics | null;
+  customLoading: boolean;
+  customError: string | null;
+  customScaleProfile: CustomScaleProfile;
+  customScale: number;
+  customOffset: number;
+  customRemoteUrl: string;
+  customDatasetName: string;
+  customPeriod: string;
+  onCustomScaleProfileChange: (profile: CustomScaleProfile) => void;
+  onCustomScaleChange: (scale: number) => void;
+  onCustomOffsetChange: (offset: number) => void;
+  onCustomRemoteUrlChange: (url: string) => void;
+  onCustomDatasetNameChange: (name: string) => void;
+  onCustomPeriodChange: (period: string) => void;
+  onCustomLoadLocalFile: (file: File) => void;
+  onCustomConnectRemoteUrl: (url: string) => void;
+  onCustomUnloadSource: () => void;
   // Módulo de visualización cartográfica BIO1–BIO19
   primaryRasterStyle: RasterLayerStyle;
   primaryRasterOverlay: RenderedRasterOverlay | null;
@@ -134,11 +182,15 @@ export function LeftToolsPanel({
   onUndoMeasurementVertex,
   onFinishMeasurement,
   onClearMeasurement,
+  climateSource,
+  onClimateSourceChange,
   bioclimSourceMode,
   bioclimRemoteUrl,
   bioclimSourceLoading,
   bioclimSourceError,
   bioclimDiagnostics,
+  activeDiagnostics,
+  layerDiagnostics,
   bioclimRemoteProbe,
   bioclimPixel,
   onBioclimSourceModeChange,
@@ -147,6 +199,42 @@ export function LeftToolsPanel({
   onConnectRemoteGeoTiff,
   onUnloadGeoTiff,
   onFocusRasterCoverage,
+  chelsaHostingMode,
+  chelsaIsCogHosting,
+  chelsaBaseUrl,
+  chelsaMultibandUrl,
+  chelsaMultibandScaleProfile,
+  chelsaBio1Probe,
+  chelsaProbingBio1,
+  chelsaDiagnostics,
+  chelsaMultibandLoading,
+  chelsaMultibandError,
+  onChelsaHostingModeChange,
+  onChelsaBaseUrlChange,
+  onChelsaMultibandUrlChange,
+  onChelsaMultibandScaleProfileChange,
+  onRunChelsaBio1Test,
+  onChelsaLoadLocalMultiband,
+  onChelsaConnectRemoteMultiband,
+  onChelsaUnloadMultiband,
+  customDiagnostics,
+  customLoading,
+  customError,
+  customScaleProfile,
+  customScale,
+  customOffset,
+  customRemoteUrl,
+  customDatasetName,
+  customPeriod,
+  onCustomScaleProfileChange,
+  onCustomScaleChange,
+  onCustomOffsetChange,
+  onCustomRemoteUrlChange,
+  onCustomDatasetNameChange,
+  onCustomPeriodChange,
+  onCustomLoadLocalFile,
+  onCustomConnectRemoteUrl,
+  onCustomUnloadSource,
   primaryRasterStyle,
   primaryRasterOverlay,
   compareEnabled,
@@ -296,25 +384,63 @@ export function LeftToolsPanel({
 
       {/* Contenido desplazable */}
       <div className="flex-1 overflow-y-auto bioclima-scroll divide-y divide-slate-200 dark:divide-slate-800">
-        {/* 0. Módulo de Caracterización Bioclimática (WorldClim 2.1) */}
-        <BioclimSourceControl
-          sourceMode={bioclimSourceMode}
-          remoteUrl={bioclimRemoteUrl}
-          sourceLoading={bioclimSourceLoading}
-          sourceError={bioclimSourceError}
-          diagnostics={bioclimDiagnostics}
-          remoteProbe={bioclimRemoteProbe}
-          onSourceModeChange={onBioclimSourceModeChange}
-          onRemoteUrlChange={onBioclimRemoteUrlChange}
-          onLoadLocalFile={onLoadLocalGeoTiff}
-          onConnectRemoteUrl={onConnectRemoteGeoTiff}
-          onUnloadSource={onUnloadGeoTiff}
+        {/* 0. Selector de fuente climática (WorldClim 2.1 / CHELSA 2.1 / Comparación / Personalizado) */}
+        <ClimateSourcePanel
+          climateSource={climateSource}
+          onClimateSourceChange={onClimateSourceChange}
+          wcSourceMode={bioclimSourceMode}
+          wcRemoteUrl={bioclimRemoteUrl}
+          wcSourceLoading={bioclimSourceLoading}
+          wcSourceError={bioclimSourceError}
+          wcDiagnostics={bioclimDiagnostics}
+          wcRemoteProbe={bioclimRemoteProbe}
+          onWcSourceModeChange={onBioclimSourceModeChange}
+          onWcRemoteUrlChange={onBioclimRemoteUrlChange}
+          onWcLoadLocalFile={onLoadLocalGeoTiff}
+          onWcConnectRemoteUrl={onConnectRemoteGeoTiff}
+          onWcUnloadSource={onUnloadGeoTiff}
           onFocusRasterCoverage={onFocusRasterCoverage}
+          chelsaHostingMode={chelsaHostingMode}
+          chelsaIsCogHosting={chelsaIsCogHosting}
+          chelsaBaseUrl={chelsaBaseUrl}
+          chelsaMultibandUrl={chelsaMultibandUrl}
+          chelsaMultibandScaleProfile={chelsaMultibandScaleProfile}
+          chelsaBio1Probe={chelsaBio1Probe}
+          chelsaProbingBio1={chelsaProbingBio1}
+          chelsaDiagnostics={chelsaDiagnostics}
+          chelsaMultibandLoading={chelsaMultibandLoading}
+          chelsaMultibandError={chelsaMultibandError}
+          onChelsaHostingModeChange={onChelsaHostingModeChange}
+          onChelsaBaseUrlChange={onChelsaBaseUrlChange}
+          onChelsaMultibandUrlChange={onChelsaMultibandUrlChange}
+          onChelsaMultibandScaleProfileChange={onChelsaMultibandScaleProfileChange}
+          onRunChelsaBio1Test={onRunChelsaBio1Test}
+          onChelsaLoadLocalMultiband={onChelsaLoadLocalMultiband}
+          onChelsaConnectRemoteMultiband={onChelsaConnectRemoteMultiband}
+          onChelsaUnloadMultiband={onChelsaUnloadMultiband}
+          customDiagnostics={customDiagnostics}
+          customLoading={customLoading}
+          customError={customError}
+          customScaleProfile={customScaleProfile}
+          customScale={customScale}
+          customOffset={customOffset}
+          customRemoteUrl={customRemoteUrl}
+          customDatasetName={customDatasetName}
+          customPeriod={customPeriod}
+          onCustomScaleProfileChange={onCustomScaleProfileChange}
+          onCustomScaleChange={onCustomScaleChange}
+          onCustomOffsetChange={onCustomOffsetChange}
+          onCustomRemoteUrlChange={onCustomRemoteUrlChange}
+          onCustomDatasetNameChange={onCustomDatasetNameChange}
+          onCustomPeriodChange={onCustomPeriodChange}
+          onCustomLoadLocalFile={onCustomLoadLocalFile}
+          onCustomConnectRemoteUrl={onCustomConnectRemoteUrl}
+          onCustomUnloadSource={onCustomUnloadSource}
         />
 
         {/* 0b. Visualización cartográfica de las 19 variables bioclimáticas */}
         <BioclimLayerSelectorPanel
-          diagnostics={bioclimDiagnostics}
+          diagnostics={layerDiagnostics}
           primaryStyle={primaryRasterStyle}
           primaryOverlay={primaryRasterOverlay}
           compareEnabled={compareEnabled}
@@ -345,7 +471,7 @@ export function LeftToolsPanel({
           activeCollectionId={activeCollectionId}
           addingByClick={addingLocalityByClick}
           statusMessage={comparisonStatusMessage}
-          diagnostics={bioclimDiagnostics}
+          diagnostics={activeDiagnostics}
           selectedLocation={selectedLocation}
           pointResult={bioclimPointResult}
           toolMode={toolMode}
